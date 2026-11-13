@@ -30,7 +30,7 @@
 
 import concurrent.futures
 import logging
-import difflib
+import collections
 import contextlib
 
 from .handler import JobState
@@ -52,9 +52,33 @@ def run_parallel(func, items):
 
 
 def _is_deletion_only(old_data, new_data):
-    """True if new_data only removes lines from old_data (no additions/edits)."""
-    matcher = difflib.SequenceMatcher(None, old_data.splitlines(), new_data.splitlines(), autojunk=False)
-    return all(tag in ('equal', 'delete') for tag, *_ in matcher.get_opcodes())
+    """True if new_data only removes lines from old_data (no additions/edits).
+
+    That is: the lines of new_data are a subsequence of the lines of old_data.
+    Linear time; difflib.SequenceMatcher is super-linear and took hours on
+    multi-MB job outputs.
+    """
+    old_lines = iter(old_data.splitlines())
+    return all(line in old_lines for line in new_data.splitlines())
+
+
+def _closest_history(new_data, history_data, cutoff=0.6):
+    """The history version most similar to new_data, or None below cutoff.
+
+    Similarity is the Dice coefficient over the multisets of lines, in linear
+    time; difflib.get_close_matches compares characters and took hours on
+    multi-MB job outputs.
+    """
+    new_lines = collections.Counter(new_data.splitlines())
+    new_total = sum(new_lines.values())
+    best, best_score = None, cutoff
+    for candidate in history_data:
+        lines = collections.Counter(candidate.splitlines())
+        total = new_total + sum(lines.values())
+        score = 2 * sum((new_lines & lines).values()) / total if total else 1.0
+        if score >= best_score:
+            best, best_score = candidate, score
+    return best
 
 
 def run_jobs(urlwatcher):
@@ -110,10 +134,10 @@ def run_jobs(urlwatcher):
                     job_state.tries = 0
                     job_state.save()
                 else:
-                    close_matches = difflib.get_close_matches(job_state.new_data, job_state.history_data, n=1)
-                    if close_matches:
-                        job_state.old_data = close_matches[0]
-                        job_state.timestamp = job_state.history_data[close_matches[0]]
+                    closest = _closest_history(job_state.new_data, job_state.history_data)
+                    if closest is not None:
+                        job_state.old_data = closest
+                        job_state.timestamp = job_state.history_data[closest]
                     report.changed(job_state)
                     job_state.tries = 0
                     job_state.save()
