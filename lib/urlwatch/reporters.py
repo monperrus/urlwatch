@@ -395,7 +395,10 @@ class EMailReporter(TextReporter):
             subject = "change in "+job_state.job.pretty_name()
             #body_text = '\n'.join(super().submit())
             #summary_part, body_text = self._format_output(job_state, 200)
-            body_text =  self._format_content(job_state)
+            body_text = self._format_content(job_state)
+            location = job_state.job.get_location()
+            link_text = '{location}\n\n{diff}'.format(location=location, diff=body_text)
+            link_html = SafeHtml('<p><a href="{location}">{location}</a></p>').format(location=location)
             if not body_text:
                 logger.debug('Not sending e-mail (no changes)')
                 return
@@ -416,11 +419,11 @@ class EMailReporter(TextReporter):
             if self.config['html']:
                 #body_html = '\n'.join(self.convert(HtmlReporter).submit())
                 #body_html = '<pre>'+body_text+'</pre>'
-                body_html = ''+body_text+''
+                body_html = str(link_html) + body_text
 
-                msg = mailer.msg_html(self.config['from'], job_state.job.to, subject, body_text, body_html)
+                msg = mailer.msg_html(self.config['from'], job_state.job.to, subject, link_text, body_html)
             else:
-                msg = mailer.msg_plain(self.config['from'], job_state.job.to, subject, body_text)
+                msg = mailer.msg_plain(self.config['from'], job_state.job.to, subject, link_text)
 
             mailer.send(msg)
 
